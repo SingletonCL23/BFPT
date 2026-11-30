@@ -73,6 +73,15 @@
       font-weight: normal;
     }
 
+    .photo {
+      display: block;
+      max-width: 220px;
+      width: 100%;
+      height: auto;
+      border-radius: 4px;
+      margin: 0 0 24px;
+    }
+
     .field { margin-bottom: 28px; }
     .field h2 {
       margin: 0 0 6px;
@@ -86,7 +95,6 @@
     .field p { margin: 0; }
     .field ul { margin: 0; padding-left: 20px; }
     .field li { margin-bottom: 4px; }
-    .field .empty { color: var(--muted); font-style: italic; }
   </style>
 </head>
 
@@ -106,6 +114,13 @@
   <script>
     const SPREADSHEET_FILE = './data/BFPT_Bios.xlsx';
     const DEFAULT_TITLE = 'BFPT Bios';
+    const IMAGE_DIR = './images/';
+
+    // "Picture" is a broken formula column (always #VALUE! or empty) and
+    // "File Name" points at a photo rather than text, so neither belongs
+    // among the generic text fields below.
+    const TECHNICAL_COLUMNS = new Set(['Picture', 'File Name']);
+    const EXCEL_ERRORS = new Set(['#VALUE!', '#REF!', '#N/A', '#DIV/0!', '#NAME?', '#NULL!', '#NUM!']);
 
     const selectEl = document.getElementById('person');
     const statusEl = document.getElementById('status');
@@ -134,15 +149,42 @@
       return { headers, people };
     }
 
+    function hasData(value) {
+      return Boolean(value) && !EXCEL_ERRORS.has(value);
+    }
+
+    // A column doubled for a two-person row (e.g. "Biography1"/"Biography2")
+    // is named as a base field name followed by a trailing number.
+    function parseHeader(header) {
+      const match = header.match(/^(.*\D)(\d+)$/);
+      return match ? { base: match[1].trim(), suffix: match[2] } : { base: header, suffix: null };
+    }
+
+    // Groups headers by base field name (in first-seen order) so a doubled
+    // column only takes one slot unless both halves actually have data.
+    function groupHeaders(headers) {
+      const groups = new Map();
+      headers.forEach((header, i) => {
+        if (i === 0 || TECHNICAL_COLUMNS.has(header)) return;
+        const { base, suffix } = parseHeader(header);
+        if (!groups.has(base)) groups.set(base, []);
+        groups.get(base).push({ i, suffix });
+      });
+      return groups;
+    }
+
+    function renderField(label, value) {
+      const section = document.createElement('section');
+      section.className = 'field';
+      const h2 = document.createElement('h2');
+      h2.textContent = label;
+      section.append(h2, renderValue(value));
+      return section;
+    }
+
     // Fields like Publications hold several items separated by semicolons;
     // show those as a list instead of one long run-on paragraph.
     function renderValue(value) {
-      if (!value) {
-        const p = document.createElement('p');
-        p.className = 'empty';
-        p.textContent = 'Not yet available';
-        return p;
-      }
       const parts = value.split(';').map(s => s.trim()).filter(Boolean);
       if (parts.length > 1) {
         const ul = document.createElement('ul');
@@ -167,14 +209,38 @@
       h1.textContent = name;
       bioEl.appendChild(h1);
 
-      headers.slice(1).forEach((header, i) => {
-        const section = document.createElement('section');
-        section.className = 'field';
-        const h2 = document.createElement('h2');
-        h2.textContent = header;
-        section.append(h2, renderValue(person[i + 1]));
-        bioEl.appendChild(section);
-      });
+      const fileNameIndex = headers.indexOf('File Name');
+      if (fileNameIndex !== -1 && hasData(person[fileNameIndex])) {
+        const img = document.createElement('img');
+        img.className = 'photo';
+        img.src = IMAGE_DIR + person[fileNameIndex];
+        img.alt = name;
+        img.addEventListener('error', () => img.remove());
+        bioEl.appendChild(img);
+      }
+
+      // A row naming two people (e.g. "Michele Wallace and Faith Ringgold")
+      // fills both halves of each doubled column; match each half to its
+      // person by position when the name list lines up, otherwise fall
+      // back to numbering.
+      const names = name.split(/\s*,\s*|\s+and\s+/i).filter(Boolean);
+
+      for (const [base, cols] of groupHeaders(headers)) {
+        const filled = cols.filter(col => hasData(person[col.i]));
+        if (filled.length === 0) continue;
+
+        if (filled.length === 1) {
+          bioEl.appendChild(renderField(base, person[filled[0].i]));
+          continue;
+        }
+
+        filled.forEach((col, idx) => {
+          const label = names.length === filled.length
+            ? `${base} — ${names[idx]}`
+            : `${base} ${col.suffix}`;
+          bioEl.appendChild(renderField(label, person[col.i]));
+        });
+      }
       bioEl.hidden = false;
     }
 
